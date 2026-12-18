@@ -316,7 +316,11 @@ class SourceLayout {
         // The probe sits outside the content, so scale its advance to the content font size
         const scale = parseFloat(contentStyle.fontSize) / parseFloat(window.getComputedStyle(this.probe).fontSize);
         const character = this.probe.getBoundingClientRect().width / 10 * (Number.isFinite(scale) ? scale : 1);
-        const width = contentRight - contentLeft + left + right - linePadding;
+        const gutterWidth = view.dom.querySelector('.cm-gutters')?.getBoundingClientRect().width ?? 0;
+        // Without wrapping the content box grows with the longest line, so size against the viewport
+        const width = view.lineWrapping
+          ? contentRight - contentLeft + left + right - linePadding
+          : view.scrollDOM.clientWidth - gutterWidth - parseFloat(contentStyle.paddingLeft) - parseFloat(contentStyle.paddingRight) - linePadding;
         return {
           left: Math.round(left),
           right: Math.round(right),
@@ -331,7 +335,8 @@ class SourceLayout {
         if (changed) {
           style.setProperty('--tbl-source-bleed-left', `${left}px`);
           style.setProperty('--tbl-source-bleed-right', `${right}px`);
-          view.requestMeasure();
+          // A requestMeasure from inside a measure cycle is dropped, so queue it
+          queueMicrotask(() => view.requestMeasure());
         }
       },
     });
