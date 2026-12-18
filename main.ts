@@ -4,7 +4,8 @@ import { markdownTables, TableStyle } from 'codemirror-markdown-tables';
 import { MarkEdit } from 'markedit-api';
 
 import { installTableClickWorkaround } from './src/compatibility.ts';
-import { readSettings } from './src/settings.ts';
+import { readSettings, readSourceSettings } from './src/settings.ts';
+import { createSourceTableEditing } from './src/sourceEditing.ts';
 import { createTableCreationMenu } from './src/creation.ts';
 import { createTableControls } from './src/menu.ts';
 import { localizedStrings } from './src/strings.ts';
@@ -18,6 +19,8 @@ const {
   enabledViewModes,
   style,
 } = readSettings(MarkEdit.userSettings);
+
+const { defaultMode, maxColumnWidth, sourceFontFamily } = readSourceSettings(MarkEdit.userSettings);
 
 const controls = createTableControls(
   markdownTables({
@@ -36,6 +39,10 @@ const controls = createTableControls(
   tableCreationMenu,
   localizedStrings,
   enabledViewModes,
+  {
+    defaultMode,
+    sourceEditing: createSourceTableEditing({ maxColumnWidth, fontFamily: sourceFontFamily }),
+  },
 );
 
 MarkEdit.addExtension([

@@ -11,7 +11,7 @@ import { localizedStrings } from './strings.ts';
 
 import type { Extension } from '@codemirror/state';
 import type { MenuItem } from 'markedit-api';
-import type { TableSize } from './settings';
+import type { TableMode, TableSize } from './settings';
 import type { LocalizedStrings } from './strings';
 import type { ViewMode } from './preview';
 
@@ -20,6 +20,7 @@ export function createTableControls(
   sizes: readonly TableSize[],
   strings: LocalizedStrings = localizedStrings,
   enabledViewModes: readonly ViewMode[] = viewModes,
+  { defaultMode = 'visual', sourceEditing = [] }: { defaultMode?: TableMode; sourceEditing?: Extension } = {},
 ): {
   extension: Extension;
   menu: MenuItem;
@@ -27,6 +28,7 @@ export function createTableControls(
   const compartment = new Compartment();
   const disabled: Extension = [];
   const sourceViews = new WeakSet<EditorView>();
+  const renderedViews = new WeakSet<EditorView>();
   const restricted = viewModes.some(mode => !enabledViewModes.includes(mode));
   const canRender = (view: EditorView) => !restricted || enabledViewModes.includes(currentViewMode(view));
   const isRendered = (view: EditorView) => compartment.get(view.state) === renderer;
@@ -50,17 +52,22 @@ export function createTableControls(
 
     if (rendered) {
       sourceViews.delete(view);
+      renderedViews.add(view);
     } else {
       sourceViews.add(view);
+      renderedViews.delete(view);
     }
 
     view.focus();
   };
 
-  const sourceMode = createSourceMode(
-    view => setRendered(view, true),
-    strings.showVisualTables,
-  );
+  const sourceMode: Extension = [
+    createSourceMode(view => setRendered(view, true), strings.showVisualTables),
+    sourceEditing,
+  ];
+
+  const prefersSource = (view: EditorView) => defaultMode === 'source'
+    ? !renderedViews.has(view) : sourceViews.has(view);
 
   return {
     extension: restricted ? [
@@ -69,13 +76,13 @@ export function createTableControls(
         const enabled = canRender(view);
         const current = compartment.get(view.state);
         if (enabled ? current === disabled : current !== disabled) {
-          const preferred = sourceViews.has(view) ? sourceMode : renderer;
+          const preferred = prefersSource(view) ? sourceMode : renderer;
           view.dispatch({
             effects: compartment.reconfigure(enabled ? preferred : disabled),
           });
         }
       }),
-    ] : compartment.of(renderer),
+    ] : compartment.of(defaultMode === 'source' ? sourceMode : renderer),
     menu: {
       title: strings.extensionMenu,
       children: [
