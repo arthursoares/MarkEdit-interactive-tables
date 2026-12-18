@@ -72,6 +72,56 @@ export function readSettings(userSettings: unknown): Settings {
   };
 }
 
+export const defaultSourceFontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+
+export type TableMode = 'visual' | 'source';
+
+export interface SourceSettings {
+  defaultMode: TableMode;
+  maxColumnWidth: number | 'auto';
+  sourceTableWidth: 'full' | 'content';
+  sourceFontFamily: string;
+}
+
+export const defaultSourceSettings: SourceSettings = {
+  defaultMode: 'visual',
+  maxColumnWidth: 'auto',
+  sourceTableWidth: 'full',
+  sourceFontFamily: defaultSourceFontFamily,
+};
+
+// Kept apart from readSettings so its result shape stays upstream-compatible; container warnings come from readSettings
+export function readSourceSettings(userSettings: unknown): SourceSettings {
+  const settings = typeof userSettings === 'object' && userSettings !== null && !Array.isArray(userSettings)
+    ? (userSettings as Record<string, unknown>)['extension.markeditInteractiveTables'] : undefined;
+  if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) {
+    return defaultSourceSettings;
+  }
+
+  let maxColumnWidth = defaultSourceSettings.maxColumnWidth;
+  if ('maxColumnWidth' in settings) {
+    const value = settings.maxColumnWidth;
+    if (value === 'auto' || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)) {
+      maxColumnWidth = value;
+    } else {
+      console.warn(`MarkEdit-interactive-tables: maxColumnWidth must be "auto" or a positive integer. Using ${maxColumnWidth}.`);
+    }
+  }
+
+  const style = 'style' in settings ? settings.style : undefined;
+  const sourceFontFamily = typeof style === 'object' && style !== null && !Array.isArray(style) && 'sourceFontFamily' in style
+    ? readFont('sourceFontFamily', style.sourceFontFamily, defaultSourceSettings.sourceFontFamily)
+    : defaultSourceSettings.sourceFontFamily;
+
+  return {
+    defaultMode: readChoice('defaultMode', 'defaultMode' in settings ? settings.defaultMode : undefined, ['visual', 'source']),
+    maxColumnWidth,
+    sourceTableWidth: readChoice('sourceTableWidth',
+      'sourceTableWidth' in settings ? settings.sourceTableWidth : undefined, ['full', 'content']),
+    sourceFontFamily,
+  };
+}
+
 function readViewModes(value: unknown): readonly ViewMode[] {
   if (value === undefined) {
     return viewModes;
@@ -109,12 +159,12 @@ function readStyle(value: unknown): Settings['style'] {
   };
 }
 
-function readFont(name: 'fontFamily' | 'fontSize', value: unknown, fallback: string): string {
+function readFont(name: 'fontFamily' | 'fontSize' | 'sourceFontFamily', value: unknown, fallback: string): string {
   if (value === undefined) {
     return fallback;
   }
 
-  const property = name === 'fontFamily' ? 'font-family' : 'font-size';
+  const property = name === 'fontSize' ? 'font-size' : 'font-family';
   if (typeof value === 'string' && CSS.supports(property, value)) {
     return value;
   }
