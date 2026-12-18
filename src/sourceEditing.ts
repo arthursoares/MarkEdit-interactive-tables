@@ -1,8 +1,9 @@
+import { completionStatus } from '@codemirror/autocomplete';
 import { isolateHistory } from '@codemirror/commands';
 import { syntaxTree } from '@codemirror/language';
 import { Prec, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, keymap } from '@codemirror/view';
-import { formatTable, locateCell, parseTable } from './format.ts';
+import { formatTable, locateCell, parseRow, parseTable } from './format.ts';
 
 import type { ChangeSpec, EditorState, Extension, TransactionSpec } from '@codemirror/state';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
@@ -91,8 +92,9 @@ export function moveInTable(state: EditorState, move: TableMove, options: Format
 
     const last = region.lines[region.lines.length - 1];
     const following = last.to < state.doc.length ? state.doc.lineAt(last.to + 1) : undefined;
-    const lines = following !== undefined && following.text.trim() === '' ? formatted.lines : [...formatted.lines, ''];
-    return transaction(state, region, lines, { line: formatted.rowCount, column: 0 });
+    const extra: ChangeSpec[] = following !== undefined && following.text.trim() === ''
+      ? [{ from: last.to, to: following.to }] : [];
+    return transaction(state, region, [...formatted.lines, ''], { line: formatted.rowCount, column: 0 }, extra);
   }
 
   let target: { row: number; col: number; append: boolean } | undefined;
@@ -141,30 +143,19 @@ function transaction(
   region: TableRegion,
   lines: readonly string[],
   caret: { line: number; column: number },
+  extra: readonly ChangeSpec[] = [],
 ): TransactionSpec {
-  const next = lines.map(line => line === '' ? '' : region.indent + line);
+  const next = lines.map(line => region.indent + line);
   const changes: ChangeSpec[] = [];
   const shared = Math.min(next.length, region.lines.length);
   for (let index = 0; index < shared; index++) {
     const { from, text } = region.lines[index];
-    const replacement = next[index];
-    let prefix = 0;
-    while (prefix < text.length && prefix < replacement.length && text[prefix] === replacement[prefix]) {
-      prefix++;
-    }
-
-    let suffix = 0;
-    while (suffix < text.length - prefix && suffix < replacement.length - prefix
-      && text[text.length - 1 - suffix] === replacement[replacement.length - 1 - suffix]) {
-      suffix++;
-    }
-
-    if (prefix + suffix < Math.max(text.length, replacement.length)) {
-      changes.push({
-        from: from + prefix,
-        to: from + text.length - suffix,
-        insert: replacement.slice(prefix, replacement.length - suffix),
-      });
+    const gaps = index === 1 ? undefined : cellGaps(text, next[index]);
+    for (const gap of gaps ?? [{ from: 0, to: text.length, insert: next[index] }]) {
+      const change = trimmedChange(text.slice(gap.from, gap.to), gap.insert);
+      if (change !== undefined) {
+        changes.push({ from: from + gap.from + change.from, to: from + gap.from + change.to, insert: change.insert });
+      }
     }
   }
 
@@ -175,16 +166,50 @@ function transaction(
     changes.push({ from: region.lines[shared - 1].to, to: end });
   }
 
-  const anchor = region.lines[0].from + next.slice(0, caret.line)
-    .reduce((length, line) => length + line.length + state.lineBreak.length, 0)
+  // Document positions count every line break as one character, even when lineSeparator is CRLF
+  const anchor = region.lines[0].from + next.slice(0, caret.line).reduce((length, line) => length + line.length + 1, 0)
     + Math.min(region.indent.length + caret.column, next[caret.line]?.length ?? 0);
   return {
-    changes,
+    changes: [...changes, ...extra],
     selection: { anchor },
     annotations: isolateHistory.of('full'),
     userEvent: 'input',
     scrollIntoView: true,
   };
+}
+
+// Only the text between cells changes, so decorations on cell content map through the edit
+function cellGaps(text: string, replacement: string): { from: number; to: number; insert: string }[] | undefined {
+  const before = parseRow(text);
+  const after = parseRow(replacement);
+  if (before.length === 0 || after.length < before.length
+    || before.some((cell, index) => cell.text !== after[index].text)) {
+    return undefined;
+  }
+
+  const last = before.length - 1;
+  return before.map((cell, index) => ({
+    from: index === 0 ? 0 : before[index - 1].to,
+    to: cell.from,
+    insert: replacement.slice(index === 0 ? 0 : after[index - 1].to, after[index].from),
+  })).concat({ from: before[last].to, to: text.length, insert: replacement.slice(after[last].to) });
+}
+
+function trimmedChange(text: string, replacement: string): { from: number; to: number; insert: string } | undefined {
+  let prefix = 0;
+  while (prefix < text.length && prefix < replacement.length && text[prefix] === replacement[prefix]) {
+    prefix++;
+  }
+
+  let suffix = 0;
+  while (suffix < text.length - prefix && suffix < replacement.length - prefix
+    && text[text.length - 1 - suffix] === replacement[replacement.length - 1 - suffix]) {
+    suffix++;
+  }
+
+  return prefix + suffix < Math.max(text.length, replacement.length)
+    ? { from: prefix, to: text.length - suffix, insert: replacement.slice(prefix, replacement.length - suffix) }
+    : undefined;
 }
 
 export function tableLineDecorations(state: EditorState, ranges: readonly { from: number; to: number }[]): DecorationSet {
@@ -243,6 +268,10 @@ const sourceTheme = (fontFamily: string) => EditorView.theme({
 
 export function createSourceTableEditing(options: FormatOptions & { fontFamily: string }): Extension {
   const run = (move: TableMove) => (view: EditorView) => {
+    if (move !== 'down' && completionStatus(view.state) === 'active') {
+      return false;
+    }
+
     if (view.composing || view.state.readOnly || !view.state.facet(EditorView.editable)) {
       return false;
     }

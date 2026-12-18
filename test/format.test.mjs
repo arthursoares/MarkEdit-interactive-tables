@@ -26,17 +26,12 @@ test('tolerates missing outer pipes and ragged rows', () => {
   ].join('\n'));
 });
 
-test('escaped pipes and pipes inside code spans stay in their cells', () => {
-  assert.equal(format('| a | b |\n|---|---|\n| x\\|y | `p|q` |\n| ``c`|`d`` | z |'), [
-    '| a         | b     |',
-    '| --------- | ----- |',
-    '| x\\|y      | `p|q` |',
-    '| ``c`|`d`` | z     |',
+test('only escaped pipes stay in cells; pipes inside code spans split cells as in GFM', () => {
+  assert.equal(format('| a | b | c |\n|---|---|---|\n| x\\|y | `p|q` |'), [
+    '| a    | b   | c   |',
+    '| ---- | --- | --- |',
+    '| x\\|y | `p  | q`  |',
   ].join('\n'));
-});
-
-test('an unmatched backtick does not hide later pipes', () => {
-  assert.equal(format('| a | b |\n|---|---|\n| `x | y |'), '| a   | b   |\n| --- | --- |\n| `x  | y   |');
 });
 
 test('measures CJK, emoji, and combining marks by display width', () => {
@@ -74,7 +69,7 @@ test('formatting is idempotent', () => {
   for (const text of [
     '| a | b | c | d |\n| :- | -: | :-: | - |\n| long | 1 | mid | x |',
     'a | b\n--|--\n1 | 2 | 3\n4',
-    `| a | b |\n|:-:|--|\n| ${'y'.repeat(50)} | 中文 |\n| \`p|q\` | x\\|y |`,
+    `| a | b |\n|:-:|--|\n| ${'y'.repeat(50)} | 中文 |\n| \`p\\|q\` | x\\|y |`,
     '|h|\n|:-:|\n|ab|\n|abcde|',
   ]) {
     const once = format(text);

@@ -43,14 +43,6 @@ export function parseRow(line: string): TableCell[] {
     const char = line[index];
     if (char === '\\') {
       index++;
-    } else if (char === '`') {
-      let run = 1;
-      while (line[index + run] === '`') {
-        run++;
-      }
-
-      const close = closingBackticks(line, index + run, run);
-      index = (close < 0 ? index + run : close + run) - 1;
     } else if (char === '|') {
       pipes.push(index);
     }
@@ -78,27 +70,6 @@ export function parseRow(line: string): TableCell[] {
   }
 
   return cells;
-}
-
-function closingBackticks(line: string, from: number, run: number): number {
-  for (let index = from; index < line.length; index++) {
-    if (line[index] !== '`') {
-      continue;
-    }
-
-    let length = 1;
-    while (line[index + length] === '`') {
-      length++;
-    }
-
-    if (length === run) {
-      return index;
-    }
-
-    index += length - 1;
-  }
-
-  return -1;
 }
 
 export function parseTable(text: string): ParsedTable | undefined {
