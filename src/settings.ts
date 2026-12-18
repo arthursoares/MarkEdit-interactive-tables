@@ -1,7 +1,6 @@
 import type { MarkdownTablesConfig, TableStyleProps } from 'codemirror-markdown-tables';
 import { viewModes } from './preview.ts';
 import type { ViewMode } from './preview.ts';
-import { defaultMaxColumnWidth } from './format.ts';
 
 export interface TableSize {
   rows: number;
@@ -79,13 +78,15 @@ export type TableMode = 'visual' | 'source';
 
 export interface SourceSettings {
   defaultMode: TableMode;
-  maxColumnWidth: number;
+  maxColumnWidth: number | 'auto';
+  sourceTableWidth: 'full' | 'content';
   sourceFontFamily: string;
 }
 
 export const defaultSourceSettings: SourceSettings = {
   defaultMode: 'visual',
-  maxColumnWidth: defaultMaxColumnWidth,
+  maxColumnWidth: 'auto',
+  sourceTableWidth: 'full',
   sourceFontFamily: defaultSourceFontFamily,
 };
 
@@ -100,10 +101,10 @@ export function readSourceSettings(userSettings: unknown): SourceSettings {
   let maxColumnWidth = defaultSourceSettings.maxColumnWidth;
   if ('maxColumnWidth' in settings) {
     const value = settings.maxColumnWidth;
-    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+    if (value === 'auto' || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)) {
       maxColumnWidth = value;
     } else {
-      console.warn(`MarkEdit-interactive-tables: maxColumnWidth must be a positive integer. Using ${maxColumnWidth}.`);
+      console.warn(`MarkEdit-interactive-tables: maxColumnWidth must be "auto" or a positive integer. Using ${maxColumnWidth}.`);
     }
   }
 
@@ -115,6 +116,8 @@ export function readSourceSettings(userSettings: unknown): SourceSettings {
   return {
     defaultMode: readChoice('defaultMode', 'defaultMode' in settings ? settings.defaultMode : undefined, ['visual', 'source']),
     maxColumnWidth,
+    sourceTableWidth: readChoice('sourceTableWidth',
+      'sourceTableWidth' in settings ? settings.sourceTableWidth : undefined, ['full', 'content']),
     sourceFontFamily,
   };
 }

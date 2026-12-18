@@ -20,7 +20,7 @@ const {
   style,
 } = readSettings(MarkEdit.userSettings);
 
-const { defaultMode, maxColumnWidth, sourceFontFamily } = readSourceSettings(MarkEdit.userSettings);
+const { defaultMode, maxColumnWidth, sourceTableWidth, sourceFontFamily } = readSourceSettings(MarkEdit.userSettings);
 
 const controls = createTableControls(
   markdownTables({
@@ -41,7 +41,11 @@ const controls = createTableControls(
   enabledViewModes,
   {
     defaultMode,
-    sourceEditing: createSourceTableEditing({ maxColumnWidth, fontFamily: sourceFontFamily }),
+    sourceEditing: createSourceTableEditing({
+      maxColumnWidth,
+      fontFamily: sourceFontFamily,
+      tableWidth: sourceTableWidth,
+    }),
   },
 );
 

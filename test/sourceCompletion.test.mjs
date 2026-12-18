@@ -21,7 +21,7 @@ test('Tab and Shift-Tab leave an active completion to the host; Enter is unaffec
   const bindings = state.facet(keymap).flat();
   const tab = bindings.find(binding => binding.key === 'Tab');
   const enter = bindings.find(binding => binding.key === 'Enter');
-  const view = () => ({ state, composing: false, dispatch: mock.fn() });
+  const view = () => ({ state, composing: false, plugin: () => null, dispatch: mock.fn() });
 
   for (const value of ['active', 'pending', null]) {
     status = value;

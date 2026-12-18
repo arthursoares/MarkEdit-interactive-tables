@@ -175,7 +175,7 @@ test('indented tables keep their indentation', () => {
 test('caps wide columns while moving', () => {
   const long = 'x'.repeat(40);
   assert.equal(press(table(`| a‸ | ${long} |`, '|-|:-:|'), 'next').text,
-    table(`| a   | ${long}${caret} |`, '| --- | :---: |'));
+    table(`| a   | ${long}${caret} |`, `| --- | :${'-'.repeat(28)}: |`));
 });
 
 test('line decorations mark every table line and nothing else', () => {
@@ -209,10 +209,29 @@ test('bindings ignore composition and non-editable editors', () => {
   const marked = table('| a‸ | b |', '|-|-|');
   for (const [composing, extra] of [[true, []], [false, [EditorState.readOnly.of(true)]], [false, [EditorView.editable.of(false)]], [false, []]]) {
     const state = stateFor(marked, [extension, ...extra]);
-    const view = { state, composing, dispatch: spec => { view.state = view.state.update(spec).state; } };
+    const view = { state, composing, plugin: () => null, dispatch: spec => { view.state = view.state.update(spec).state; } };
     const tab = state.facet(keymap).flat().find(binding => binding.key === 'Tab');
     const handled = tab.run(view);
     assert.equal(handled, !composing && extra.length === 0);
     assert.equal(view.state.doc.toString() !== marked.replace(caret, ''), handled);
   }
+});
+
+test('bindings format with the measured available width and fall back to 30 before measuring', () => {
+  const extension = createSourceTableEditing({ maxColumnWidth: 'auto', fontFamily: 'Menlo' });
+  const marked = table(`| a‸ | ${'r'.repeat(40)} |`, '|-|-|');
+  for (const [layout, dashes] of [[{ availableWidth: 20 }, 10], [{ availableWidth: undefined }, 30], [null, 30], [{ availableWidth: 100 }, 40]]) {
+    const state = stateFor(marked, [extension]);
+    const view = { state, composing: false, plugin: () => layout, dispatch: spec => { view.state = view.state.update(spec).state; } };
+    assert.equal(state.facet(keymap).flat().find(binding => binding.key === 'Tab').run(view), true);
+    assert.equal(view.state.doc.line(2).text, `| --- | ${'-'.repeat(dashes)} |`);
+  }
+});
+
+test('table lines bleed into the measured side space while keeping the hanging indent', () => {
+  const state = EditorState.create({ extensions: createSourceTableEditing({ ...options, fontFamily: 'Menlo' }) });
+  const rule = state.facet(EditorView.styleModule).flatMap(module => module.getRules().split('\n'))
+    .find(rule => rule.includes('.cm-line.cm-tbl-source-line'));
+  assert.match(rule, /margin-left: calc\(var\(--tbl-source-bleed-left, 0px\) \* -1 \+ 2ch\)/);
+  assert.match(rule, /margin-right: calc\(var\(--tbl-source-bleed-right, 0px\) \* -1\)/);
 });

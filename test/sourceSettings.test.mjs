@@ -5,10 +5,11 @@ import { defaultSourceSettings, readSettings, readSourceSettings } from '../src/
 
 const read = settings => readSourceSettings({ 'extension.markeditInteractiveTables': settings });
 
-test('source settings default to visual mode, a 30 column cap, and a monospace font', () => {
+test('source settings default to visual mode, an automatic cap, full width, and a monospace font', () => {
   assert.deepEqual(defaultSourceSettings, {
     defaultMode: 'visual',
-    maxColumnWidth: 30,
+    maxColumnWidth: 'auto',
+    sourceTableWidth: 'full',
     sourceFontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   });
 
@@ -49,6 +50,26 @@ test('defaultMode and maxColumnWidth accept valid values and warn on invalid one
     }
 
     assert.equal(warning.mock.callCount(), 9);
+  } finally {
+    warning.mock.restore();
+  }
+});
+
+test('maxColumnWidth accepts "auto" and sourceTableWidth accepts full or content', () => {
+  assert.equal(read({ maxColumnWidth: 'auto' }).maxColumnWidth, 'auto');
+  assert.equal(read({ sourceTableWidth: 'content' }).sourceTableWidth, 'content');
+  assert.equal(read({ sourceTableWidth: 'full' }).sourceTableWidth, 'full');
+
+  const warning = mock.method(console, 'warn', () => {});
+  try {
+    for (const invalid of ['Auto', 'wide', 1, null]) {
+      assert.deepEqual(read({ sourceTableWidth: invalid, maxColumnWidth: 12 }), { ...defaultSourceSettings, maxColumnWidth: 12 });
+      assert.match(warning.mock.calls.at(-1).arguments[0], /sourceTableWidth/);
+    }
+
+    assert.equal(read({ maxColumnWidth: 'AUTO' }).maxColumnWidth, 'auto');
+    assert.match(warning.mock.calls.at(-1).arguments[0], /maxColumnWidth must be "auto" or a positive integer/);
+    assert.equal(warning.mock.callCount(), 5);
   } finally {
     warning.mock.restore();
   }

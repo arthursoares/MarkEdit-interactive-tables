@@ -25,7 +25,8 @@ Add `extension.markeditInteractiveTables` to [settings.json](https://github.com/
     "handlePosition": "outside",
     "lineWrapping": "wrap",
     "defaultMode": "visual",
-    "maxColumnWidth": 30,
+    "maxColumnWidth": "auto",
+    "sourceTableWidth": "full",
     "style": {
       "fontFamily": "system-ui",
       "fontSize": "inherit",
@@ -52,7 +53,11 @@ Add `extension.markeditInteractiveTables` to [settings.json](https://github.com/
 | Shift-Tab | Format the table and move to the previous cell |
 | Enter | Format the table and move down a row, adding one at the end; on an empty last row, remove it and leave the table |
 
-Tables are formatted only when you press these keys. `defaultMode` sets whether editors open with `"visual"` or `"source"` tables. Columns wider than `maxColumnWidth` characters (positive integer) are left unpadded so one long cell does not stretch the whole table.
+Tables are formatted only when you press these keys. `defaultMode` sets whether editors open with `"visual"` or `"source"` tables.
+
+`maxColumnWidth` limits how wide columns are padded. With `"auto"`, every column is padded when the table fits the available width; otherwise wide columns share the largest cap (at least 10 characters) that fits, and cells longer than that are left unpadded. A positive integer sets a fixed cap instead.
+
+`sourceTableWidth` set to `"full"` lets table lines use the editor's full width, past a narrowed content area such as the Readable Width extension. Use `"content"` to keep them inside the content area.
 
 These options apply only to tables and their cells:
 

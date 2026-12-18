@@ -21,7 +21,8 @@ export interface CellPosition {
 }
 
 export interface FormatOptions {
-  maxColumnWidth: number;
+  maxColumnWidth: number | 'auto';
+  availableWidth?: number;
 }
 
 export interface FormattedTable {
@@ -34,6 +35,7 @@ export interface FormattedTable {
 }
 
 export const defaultMaxColumnWidth = 30;
+export const minimumAutoColumnWidth = 10;
 
 const delimiterCell = /^:?-+:?$/;
 
@@ -135,7 +137,9 @@ export function formatTable(text: string, options: FormatOptions): FormattedTabl
   const widths = alignments.map((_, col) => Math.max(0, ...contents
     .filter((_, row) => row !== 1)
     .map(row => displayWidth(row[col]))));
-  const capped = widths.map(width => width > options.maxColumnWidth);
+  const cap = columnCap(widths.map(width => Math.max(3, width)), options);
+  const capped = widths.map(width => width > cap);
+  const padded = widths.map((width, col) => capped[col] ? Math.max(3, cap) : Math.max(3, width));
 
   const ranges: { from: number; to: number }[][] = [];
   const lines: string[] = [];
@@ -147,13 +151,13 @@ export function formatTable(text: string, options: FormatOptions): FormattedTabl
       let cell: string;
       let start: number;
       if (index === 1) {
-        cell = delimiter(alignments[col], Math.max(3, widths[col]), capped[col]);
+        cell = delimiter(alignments[col], padded[col]);
         start = cell.length;
-      } else if (capped[col] || content === '') {
-        cell = capped[col] ? content : ' '.repeat(Math.max(3, widths[col]));
+      } else if (content === '' || displayWidth(content) > padded[col]) {
+        cell = content === '' ? ' '.repeat(padded[col]) : content;
         start = 0;
       } else {
-        const padding = Math.max(3, widths[col]) - displayWidth(content);
+        const padding = padded[col] - displayWidth(content);
         const before = alignments[col] === 'right' ? padding
           : alignments[col] === 'center' ? Math.floor(padding / 2) : 0;
         cell = ' '.repeat(before) + content + ' '.repeat(padding - before);
@@ -184,12 +188,35 @@ export function formatTable(text: string, options: FormatOptions): FormattedTabl
   };
 }
 
-function delimiter(alignment: Alignment, width: number, minimal: boolean): string {
+function delimiter(alignment: Alignment, width: number): string {
   const colons = alignment === 'center' ? 2 : alignment === 'none' ? 0 : 1;
-  const dashes = '-'.repeat(minimal ? 3 : Math.max(1, width - colons));
+  const dashes = '-'.repeat(Math.max(1, width - colons));
   return alignment === 'center' ? `:${dashes}:`
     : alignment === 'left' ? `:${dashes}`
       : alignment === 'right' ? `${dashes}:` : dashes;
+}
+
+export function columnCap(widths: readonly number[], options: FormatOptions): number {
+  if (options.maxColumnWidth !== 'auto') {
+    return options.maxColumnWidth;
+  }
+
+  const available = options.availableWidth;
+  if (available === undefined || !Number.isFinite(available) || available <= 0) {
+    return defaultMaxColumnWidth;
+  }
+
+  const lineWidth = (cap: number) => widths.reduce((sum, width) => sum + Math.min(width, cap), 0) + 3 * widths.length + 1;
+  let cap = Math.max(minimumAutoColumnWidth, ...widths);
+  if (lineWidth(cap) <= available) {
+    return Number.POSITIVE_INFINITY;
+  }
+
+  while (cap > minimumAutoColumnWidth && lineWidth(cap) > available) {
+    cap--;
+  }
+
+  return cap;
 }
 
 const wideRanges: readonly [number, number][] = [

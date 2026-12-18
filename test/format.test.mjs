@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { displayWidth, formatTable, locateCell } from '../src/format.ts';
+import { columnCap, displayWidth, formatTable, locateCell } from '../src/format.ts';
 
 const format = (text, maxColumnWidth = 30) => formatTable(text, { maxColumnWidth })?.text;
 
@@ -51,18 +51,55 @@ test('measures CJK, emoji, and combining marks by display width', () => {
   ].join('\n'));
 });
 
-test('columns wider than the cap are emitted unpadded with a minimal delimiter', () => {
+test('a fixed cap pads capped columns to the cap and leaves longer cells unpadded', () => {
   const long = 'x'.repeat(40);
-  assert.equal(format(`| Name | Notes | Mid |\n|:-|:-:|-:|\n| a | ${long} | 1 |\n| bbbbbb | short | 22 |`), [
-    '| Name   | Notes | Mid |',
-    '| :----- | :---: | --: |',
+  assert.equal(format(`| Name | Notes | Mid |\n|:-|:-:|-:|\n| a | ${long} | 1 |\n| bbbbbb | short | 22 |`, 10), [
+    '| Name   |   Notes    | Mid |',
+    '| :----- | :--------: | --: |',
     `| a      | ${long} |   1 |`,
-    '| bbbbbb | short |  22 |',
+    '| bbbbbb |   short    |  22 |',
   ].join('\n'));
 
-  assert.equal(format('| a |\n|---|\n| 12345 |', 4), '| a |\n| --- |\n| 12345 |');
+  assert.equal(format('| a |\n|---|\n| 12345 |', 4), '| a    |\n| ---- |\n| 12345 |');
   assert.equal(format('| a |\n|---|\n| 1234 |', 4), '| a    |\n| ---- |\n| 1234 |');
-  assert.equal(format(`| ${long} |\n|---|\n|  |`), `| ${long} |\n| --- |\n|  |`);
+  assert.equal(format(`| ${long} |\n|---|\n|  |`), `| ${long} |\n| ${'-'.repeat(30)} |\n| ${' '.repeat(30)} |`);
+});
+
+test('delimiter dashes always match the padded column width', () => {
+  const long = 'y'.repeat(50);
+  for (const options of [{ maxColumnWidth: 12 }, { maxColumnWidth: 'auto', availableWidth: 60 }, { maxColumnWidth: 'auto' }]) {
+    const lines = formatTable(`| ID | Requirement | Verification |\n|-|:-|-:|\n| 1 | ${long} | ok |\n| 22 | short | ${long} |`, options).lines;
+    const widths = line => line.split('|').slice(1, -1).map(cell => cell.length);
+    assert.deepEqual(widths(lines[1]), widths(lines[0]));
+    assert.ok(/^\| -+ \| :-+ \| -+: \|$/.test(lines[1]));
+  }
+});
+
+test('auto pads every column when the whole table fits the available width', () => {
+  const long = 'x'.repeat(40);
+  const text = `| ID | Requirement |\n|-|-|\n| 1 | ${long} |`;
+  const fits = 3 + 40 + 3 * 2 + 1;
+  assert.equal(formatTable(text, { maxColumnWidth: 'auto', availableWidth: fits }).text, [
+    `| ID  | Requirement${' '.repeat(29)} |`,
+    `| --- | ${'-'.repeat(40)} |`,
+    `| 1   | ${long} |`,
+  ].join('\n'));
+  assert.equal(formatTable(text, { maxColumnWidth: 'auto', availableWidth: fits }).lines.every(line => line.length === fits), true);
+});
+
+test('auto finds the largest cap that fits and pads capped columns to it', () => {
+  const text = `| ID | Requirement | Verification |\n|-|-|-|\n| 1 | ${'r'.repeat(60)} | ${'v'.repeat(30)} |\n| 2 | short | ok |`;
+  const formatted = formatTable(text, { maxColumnWidth: 'auto', availableWidth: 50 });
+  assert.equal(formatted.lines[0], `| ID  | Requirement${' '.repeat(7)} | Verification${' '.repeat(6)} |`);
+  assert.equal(formatted.lines[1], `| --- | ${'-'.repeat(18)} | ${'-'.repeat(18)} |`);
+  assert.equal(formatted.lines[3], `| 2   | short${' '.repeat(13)} | ok${' '.repeat(16)} |`);
+  assert.equal(formatted.lines[0].length, 49);
+
+  const tight = formatTable(text, { maxColumnWidth: 'auto', availableWidth: 20 });
+  assert.equal(tight.lines[1], `| --- | ${'-'.repeat(10)} | ${'-'.repeat(10)} |`);
+  assert.equal(formatTable(text, { maxColumnWidth: 'auto' }).text, formatTable(text, { maxColumnWidth: 30 }).text);
+  assert.equal(columnCap([3, 60, 30], { maxColumnWidth: 'auto', availableWidth: 50 }), 18);
+  assert.equal(columnCap([3, 60, 30], { maxColumnWidth: 'auto', availableWidth: 1000 }), Number.POSITIVE_INFINITY);
 });
 
 test('formatting is idempotent', () => {
@@ -75,6 +112,10 @@ test('formatting is idempotent', () => {
     const once = format(text);
     assert.equal(format(once), once);
     assert.equal(format(once, 5), format(format(once, 5), 5));
+    for (const availableWidth of [20, 40, 80, undefined]) {
+      const auto = formatTable(text, { maxColumnWidth: 'auto', availableWidth }).text;
+      assert.equal(formatTable(auto, { maxColumnWidth: 'auto', availableWidth }).text, auto);
+    }
   }
 });
 

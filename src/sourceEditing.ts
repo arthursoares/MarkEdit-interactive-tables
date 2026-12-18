@@ -85,7 +85,7 @@ export function moveInTable(state: EditorState, move: TableMove, options: Format
   const emptyRow = '|' + ' |'.repeat(columns);
 
   if (move === 'down' && row >= 2 && isLastRow && parsed.rows[row].every(cell => cell.text === '')) {
-    const formatted = formatTable(region.text.split('\n').slice(0, -1).join('\n'), options);
+    const formatted = formatTable(region.text.split('\n').slice(0, -1).join('\n'), indented(options, region));
     if (formatted === undefined) {
       return undefined;
     }
@@ -116,7 +116,7 @@ export function moveInTable(state: EditorState, move: TableMove, options: Format
     target = { row: next, col, append: next >= rowCount };
   }
 
-  const formatted = formatTable(target?.append ? `${region.text}\n${emptyRow}` : region.text, options);
+  const formatted = formatTable(target?.append ? `${region.text}\n${emptyRow}` : region.text, indented(options, region));
   if (formatted === undefined) {
     return undefined;
   }
@@ -125,6 +125,11 @@ export function moveInTable(state: EditorState, move: TableMove, options: Format
     ? formatted.position(location.row, location.col, location.offset)
     : formatted.cellRange(target.append ? formatted.rowCount - 1 : target.row, target.col).to;
   return transaction(state, region, formatted.lines, lineColumn(formatted, anchor));
+}
+
+function indented(options: FormatOptions, region: TableRegion): FormatOptions {
+  return options.availableWidth === undefined ? options
+    : { ...options, availableWidth: options.availableWidth - region.indent.length };
 }
 
 function lineColumn(formatted: FormattedTable, offset: number): { line: number; column: number } {
@@ -257,16 +262,109 @@ const sourceLines = ViewPlugin.fromClass(class {
   }
 }, { decorations: plugin => plugin.decorations });
 
+export type SourceTableWidth = 'full' | 'content';
+
+const bleedGap = 16;
+
+class SourceLayout {
+  availableWidth: number | undefined;
+  private readonly view: EditorView;
+  private readonly tableWidth: SourceTableWidth;
+  private readonly probe: HTMLElement;
+
+  constructor(view: EditorView, tableWidth: SourceTableWidth) {
+    this.view = view;
+    this.tableWidth = tableWidth;
+    this.probe = view.dom.ownerDocument.createElement('span');
+    this.probe.className = 'cm-tbl-source-probe';
+    this.probe.setAttribute('aria-hidden', 'true');
+    this.probe.textContent = '0'.repeat(10);
+    view.dom.appendChild(this.probe);
+    this.measure();
+  }
+
+  update(update: ViewUpdate) {
+    if (update.geometryChanged || update.viewportChanged) {
+      this.measure();
+    }
+  }
+
+  measure() {
+    this.view.requestMeasure({
+      key: this,
+      read: view => {
+        const window = view.dom.ownerDocument.defaultView!;
+        const content = view.contentDOM.getBoundingClientRect();
+        const contentStyle = window.getComputedStyle(view.contentDOM);
+        const contentLeft = content.left + parseFloat(contentStyle.paddingLeft);
+        const contentRight = content.right - parseFloat(contentStyle.paddingRight);
+        let left = 0;
+        let right = 0;
+        if (this.tableWidth === 'full') {
+          const scroller = view.scrollDOM.getBoundingClientRect();
+          const innerLeft = scroller.left + view.scrollDOM.clientLeft;
+          const innerRight = innerLeft + view.scrollDOM.clientWidth;
+          const gutters = view.dom.querySelector('.cm-gutters')?.getBoundingClientRect().width ?? 0;
+          left = Math.max(0, contentLeft - innerLeft - gutters - bleedGap);
+          right = Math.max(0, innerRight - contentRight - bleedGap);
+        }
+
+        const line = view.contentDOM.querySelector('.cm-line');
+        const lineStyle = line === null ? undefined : window.getComputedStyle(line);
+        const linePadding = lineStyle === undefined ? 0
+          : parseFloat(lineStyle.paddingLeft) + parseFloat(lineStyle.paddingRight);
+        // The probe sits outside the content, so scale its advance to the content font size
+        const scale = parseFloat(contentStyle.fontSize) / parseFloat(window.getComputedStyle(this.probe).fontSize);
+        const character = this.probe.getBoundingClientRect().width / 10 * (Number.isFinite(scale) ? scale : 1);
+        const width = contentRight - contentLeft + left + right - linePadding;
+        return {
+          left: Math.round(left),
+          right: Math.round(right),
+          available: character > 0 && width > 0 ? Math.floor(width / character) : undefined,
+        };
+      },
+      write: ({ left, right, available }, view) => {
+        this.availableWidth = available;
+        const style = view.dom.style;
+        const changed = style.getPropertyValue('--tbl-source-bleed-left') !== `${left}px`
+          || style.getPropertyValue('--tbl-source-bleed-right') !== `${right}px`;
+        if (changed) {
+          style.setProperty('--tbl-source-bleed-left', `${left}px`);
+          style.setProperty('--tbl-source-bleed-right', `${right}px`);
+          view.requestMeasure();
+        }
+      },
+    });
+  }
+
+  destroy() {
+    this.probe.remove();
+    this.view.dom.style.removeProperty('--tbl-source-bleed-left');
+    this.view.dom.style.removeProperty('--tbl-source-bleed-right');
+  }
+}
+
 const sourceTheme = (fontFamily: string) => EditorView.theme({
   '.cm-line.cm-tbl-source-line': {
     fontFamily: `var(--tbl-style-source-font-family, ${fontFamily})`,
-    // Margin instead of padding keeps the host's line padding; the first visual line is pulled back
-    marginLeft: '2ch',
+    // Margins extend the line past a narrowed content box and keep a 2ch hanging indent for wrapped rows
+    marginLeft: 'calc(var(--tbl-source-bleed-left, 0px) * -1 + 2ch)',
+    marginRight: 'calc(var(--tbl-source-bleed-right, 0px) * -1)',
     textIndent: '-2ch',
+  },
+  '.cm-tbl-source-probe': {
+    position: 'absolute',
+    visibility: 'hidden',
+    whiteSpace: 'pre',
+    pointerEvents: 'none',
+    fontFamily: `var(--tbl-style-source-font-family, ${fontFamily})`,
   },
 });
 
-export function createSourceTableEditing(options: FormatOptions & { fontFamily: string }): Extension {
+export function createSourceTableEditing(
+  options: FormatOptions & { fontFamily: string; tableWidth?: SourceTableWidth },
+): Extension {
+  const layout = ViewPlugin.define(view => new SourceLayout(view, options.tableWidth ?? 'full'));
   const run = (move: TableMove) => (view: EditorView) => {
     if (move !== 'down' && completionStatus(view.state) === 'active') {
       return false;
@@ -276,7 +374,8 @@ export function createSourceTableEditing(options: FormatOptions & { fontFamily: 
       return false;
     }
 
-    const spec = moveInTable(view.state, move, options);
+    const availableWidth = view.plugin(layout)?.availableWidth;
+    const spec = moveInTable(view.state, move, { maxColumnWidth: options.maxColumnWidth, availableWidth });
     if (spec === undefined) {
       return false;
     }
@@ -291,6 +390,7 @@ export function createSourceTableEditing(options: FormatOptions & { fontFamily: 
       { key: 'Enter', run: run('down') },
     ])),
     sourceLines,
+    layout,
     sourceTheme(options.fontFamily),
   ];
 }
